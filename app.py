@@ -426,6 +426,119 @@ def create_ungraded_set(ungraded_items):
             ungraded_set.add(code)
     return ungraded_set
 
+def extract_teacher_names(item):
+    """Extract readable teacher names from course metadata."""
+    teacher_info = item.get('jsxx') or item.get('rkjs') or ''
+    if not teacher_info:
+        return []
+
+    names = []
+    for part in teacher_info.split(';'):
+        fields = [field.strip() for field in part.split('/') if field.strip()]
+        if len(fields) >= 2:
+            names.append(fields[1])
+        elif part.strip():
+            names.append(part.strip())
+    return names
+
+def get_item_grading_status(item, course_statuses, cache_ready, ungraded_set):
+    """Resolve grading status for one teaching class."""
+    class_id = extract_class_id(item.get('jxbmc', ''))
+    known_status = course_statuses.get(class_id)
+    if known_status:
+        grading_status = known_status['current_status']
+    elif cache_ready:
+        grading_status = 'ungraded' if class_id in ungraded_set else 'unknown'
+    else:
+        grading_status = 'unknown'
+
+    return class_id, known_status, grading_status
+
+def calculate_overall_status(status_counts):
+    """Calculate course-level status from teaching-class status counts."""
+    graded_count = status_counts.get('graded', 0)
+    ungraded_count = status_counts.get('ungraded', 0)
+    unknown_count = status_counts.get('unknown', 0)
+
+    if graded_count > 0 and ungraded_count == 0 and unknown_count == 0:
+        return 'graded'
+    if ungraded_count > 0 and graded_count == 0 and unknown_count == 0:
+        return 'ungraded'
+    if unknown_count > 0 and graded_count == 0 and ungraded_count == 0:
+        return 'unknown'
+    return 'partial'
+
+def aggregate_courses_by_code(items, course_statuses, cache_ready, ungraded_set):
+    """Aggregate teaching-class rows into course-code rows for display."""
+    grouped = {}
+
+    for item in items:
+        class_id, known_status, grading_status = get_item_grading_status(
+            item, course_statuses, cache_ready, ungraded_set
+        )
+        course_code = (item.get('kcdm') or class_id or item.get('jxbmc') or '').strip()
+        if not course_code:
+            continue
+
+        if course_code not in grouped:
+            grouped[course_code] = {
+                'course_code': course_code,
+                'course_name': item.get('kcmc', ''),
+                'departments': set(),
+                'grades': set(),
+                'credits': set(),
+                'teachers': set(),
+                'class_count': 0,
+                'graded_count': 0,
+                'ungraded_count': 0,
+                'unknown_count': 0,
+                'total_students': 0,
+                'classes': []
+            }
+
+        course = grouped[course_code]
+        course['class_count'] += 1
+        course[f'{grading_status}_count'] += 1
+
+        if item.get('kkbm'):
+            course['departments'].add(str(item.get('kkbm')))
+        if item.get('nj'):
+            course['grades'].add(str(item.get('nj')))
+        if item.get('xf'):
+            course['credits'].add(str(item.get('xf')))
+        for teacher_name in extract_teacher_names(item):
+            course['teachers'].add(teacher_name)
+
+        try:
+            course['total_students'] += int(item.get('xkrs') or 0)
+        except (TypeError, ValueError):
+            pass
+
+        class_item = item.copy()
+        class_item['course_id'] = class_id
+        class_item['grading_status'] = grading_status
+        class_item['teachers'] = extract_teacher_names(item)
+        if known_status:
+            class_item['entry_timestamp_known'] = bool(known_status['entry_timestamp_known'])
+        course['classes'].append(class_item)
+
+    aggregated_items = []
+    for course in grouped.values():
+        course['overall_status'] = calculate_overall_status({
+            'graded': course['graded_count'],
+            'ungraded': course['ungraded_count'],
+            'unknown': course['unknown_count']
+        })
+        course['teachers'] = sorted(course['teachers'])
+        course['departments'] = sorted(course['departments'])
+        course['grades'] = sorted(course['grades'])
+        course['credits'] = sorted(course['credits'])
+        course['classes'].sort(key=lambda class_item: class_item.get('jxbmc', ''))
+        aggregated_items.append(course)
+
+    aggregated_items.sort(key=lambda course: course['course_code'])
+    return aggregated_items
+
 def should_accept_poll_result(new_ungraded_count):
     """Reject likely partial API responses before they affect status tracking."""
     cache_data = read_cache()
@@ -544,8 +657,8 @@ def get_courses():
     page = int(request.args.get('page', 1))
     page_size = int(request.args.get('page_size', 25))
 
-    # Filter logic
-    filtered_items = []
+    # Filter teaching-class rows first, then aggregate them by course code.
+    filtered_class_items = []
     for item in local_items:
         # Grade filter
         if grade and grade not in str(item.get('nj', '')):
@@ -553,7 +666,10 @@ def get_courses():
 
         # Course code filter
         if course_code:
-            item_code = item.get('jxbmc', '') or item.get('kcdm', '')
+            item_code = ' '.join([
+                str(item.get('kcdm', '')),
+                str(item.get('jxbmc', ''))
+            ])
             if course_code.upper() not in item_code.upper():
                 continue
 
@@ -571,33 +687,37 @@ def get_courses():
         if department and department not in item.get('kkbm', ''):
             continue
 
-        # Check grading status
-        item_class_id = extract_class_id(item.get('jxbmc', ''))
-        known_status = course_statuses.get(item_class_id)
-        if known_status:
-            grading_status = known_status['current_status']
-        elif cache_ready:
-            grading_status = 'ungraded' if item_class_id in ungraded_set else 'unknown'
-        else:
-            grading_status = 'unknown'
+        filtered_class_items.append(item)
 
-        # Status filter
-        if status:
-            if status == 'ungraded' and grading_status != 'ungraded':
-                continue
-            if status == 'graded' and grading_status != 'graded':
-                continue
+    aggregated_items = aggregate_courses_by_code(
+        filtered_class_items, course_statuses, cache_ready, ungraded_set
+    )
 
-        # Add status marker
-        item_copy = item.copy()
-        item_copy['grading_status'] = grading_status
-        item_copy['course_id'] = item_class_id
-        if known_status:
-            item_copy['entry_timestamp_known'] = bool(known_status['entry_timestamp_known'])
-        filtered_items.append(item_copy)
+    if status:
+        status_filtered_items = []
+        for item in aggregated_items:
+            overall_status = item['overall_status']
+            # "未录入" at course level means there is still work left, so it
+            # includes partially-entered courses.
+            if status == 'ungraded' and overall_status not in ('ungraded', 'partial'):
+                continue
+            if status == 'graded' and overall_status != 'graded':
+                continue
+            status_filtered_items.append(item)
+        aggregated_items = status_filtered_items
+
+    course_ungraded_count = None
+    if cache_ready:
+        all_aggregated_items = aggregate_courses_by_code(
+            local_items, course_statuses, cache_ready, ungraded_set
+        )
+        course_ungraded_count = sum(
+            1 for item in all_aggregated_items
+            if item['overall_status'] in ('ungraded', 'partial')
+        )
 
     # Calculate pagination
-    total = len(filtered_items)
+    total = len(aggregated_items)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     start = (page - 1) * page_size
     end = start + page_size
@@ -607,9 +727,11 @@ def get_courses():
         'page': page,
         'page_size': page_size,
         'total_pages': total_pages,
-        'items': filtered_items[start:end],
-        'ungraded_count': len(ungraded_set) if cache_ready else None,
-        'cache_ready': cache_ready
+        'items': aggregated_items[start:end],
+        'ungraded_count': course_ungraded_count,
+        'class_ungraded_count': len(ungraded_set) if cache_ready else None,
+        'cache_ready': cache_ready,
+        'aggregation': 'course_code'
     })
 
 @app.route('/api/course/<path:course_id>/timestamp', methods=['GET'])

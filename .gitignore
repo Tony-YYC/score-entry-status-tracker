@@ -1,2 +1,4 @@
 codex-input/
 course_data.json
+tracking.db
+__pycache__/
