@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>课程查询系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            padding: 30px;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        /* Sync Status Panel */
+        .sync-status-panel {
+            margin-bottom: 25px;
+            padding: 15px 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-radius: 6px;
+            color: white;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .sync-status-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 14px;
+        }
+
+        .sync-status-item strong {
+            font-weight: 600;
+        }
+
+        .sync-indicator {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #4CAF50;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        /* Trend Chart Panel */
+        .chart-panel {
+            margin-bottom: 25px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 6px;
+            border: 1px solid #e0e0e0;
+        }
+
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .chart-header h3 {
+            font-size: 16px;
+            color: #333;
+            margin: 0;
+        }
+
+        .chart-controls {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chart-controls select {
+            padding: 5px 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 250px;
+            background: white;
+            padding: 15px;
+            border-radius: 4px;
+        }
+
+        .filter-panel {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 15px;
+            margin-bottom: 25px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 6px;
+        }
+        .filter-item {
+            display: flex;
+            flex-direction: column;
+        }
+        label {
+            margin-bottom: 5px;
+            color: #555;
+            font-weight: 500;
+            font-size: 14px;
+        }
+        input, select {
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: background-color 0.3s;
+        }
+        .search-btn {
+            background: #4CAF50;
+            color: white;
+            flex: 1;
+        }
+        .search-btn:hover {
+            background: #45a049;
+        }
+        .reset-btn {
+            background: #f44336;
+            color: white;
+            flex: 1;
+        }
+        .reset-btn:hover {
+            background: #da190b;
+        }
+        .result-info {
+            margin-bottom: 15px;
+            color: #666;
+            font-size: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .stats-info {
+            display: flex;
+            gap: 20px;
+            font-size: 13px;
+        }
+        .stat-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .table-container {
+            overflow-x: auto;
+            margin-bottom: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th, td {
+            padding: 12px 8px;
+            text-align: left;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        th {
+            background: #f5f5f5;
+            color: #333;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            white-space: nowrap;
+        }
+        tr:hover {
+            background: #f9f9f9;
+        }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+        }
+        .no-data {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+            white-space: nowrap;
+            cursor: pointer;
+            position: relative;
+        }
+        .status-ungraded {
+            background: #ffebee;
+            color: #c62828;
+        }
+        .status-graded {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+        .status-graded:hover {
+            background: #c8e6c9;
+        }
+
+        /* Timestamp Tooltip */
+        .timestamp-tooltip {
+            position: absolute;
+            background: #333;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            white-space: nowrap;
+            z-index: 1000;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .timestamp-tooltip.show {
+            opacity: 1;
+        }
+
+        .timestamp-tooltip::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            margin-left: -5px;
+            border-width: 5px;
+            border-style: solid;
+            border-color: #333 transparent transparent transparent;
+        }
+
+        .pagination {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+            margin-top: 20px;
+            flex-wrap: wrap;
+        }
+        .pagination button {
+            padding: 8px 16px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        .pagination button:hover:not(:disabled) {
+            background: #45a049;
+        }
+        .pagination button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .pagination .page-info {
+            color: #666;
+            font-size: 14px;
+            min-width: 120px;
+            text-align: center;
+        }
+        .pagination .page-jump {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .pagination .page-jump input {
+            width: 60px;
+            padding: 5px;
+            text-align: center;
+        }
+        .pagination .page-jump button {
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+        .course-code {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #666;
+        }
+        .history-panel {
+            margin-bottom: 25px;
+            padding: 20px;
+            background: #fff9e6;
+            border-radius: 6px;
+            border: 1px solid #ffe082;
+        }
+
+        .history-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .history-header h3 {
+            font-size: 16px;
+            color: #333;
+            margin: 0;
+        }
+
+        .history-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .history-controls button,
+        .history-controls .file-input-label {
+            padding: 6px 12px;
+            font-size: 12px;
+            background: #ff9800;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1.5;
+            text-align: center;
+            height: 30px;
+            box-sizing: border-box;
+        }
+
+        .history-controls button:hover,
+        .history-controls .file-input-label:hover {
+            background: #f57c00;
+        }
+
+        .history-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .history-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .history-item:hover {
+            background: #f5f5f5;
+            border-color: #4CAF50;
+        }
+
+        .history-item-content {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .history-item-field {
+            color: #666;
+        }
+
+        .history-item-value {
+            color: #333;
+            font-weight: 500;
+        }
+
+        .history-item-delete {
+            color: #f44336;
+            cursor: pointer;
+            font-weight: bold;
+            margin-left: 5px;
+        }
+
+        .history-item-delete:hover {
+            color: #d32f2f;
+        }
+
+        .history-empty {
+            color: #999;
+            font-style: italic;
+            text-align: center;
+            padding: 20px;
+        }
+
+        #import-file {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>课程成绩录入状态查询系统</h1>
+
+        <!-- Sync Status Panel -->
+        <div class="sync-status-panel">
+            <div class="sync-status-item">
+                <div class="sync-indicator"></div>
+                <span>系统运行中</span>
+            </div>
+            <div class="sync-status-item">
+                <strong>上次更新:</strong>
+                <span id="last-update-text">--</span>
+            </div>
+            <div class="sync-status-item">
+                <strong>下次更新:</strong>
+                <span id="next-update-text">--</span>
+            </div>
+        </div>
+
+        <!-- Trend Chart Panel -->
+        <div class="chart-panel">
+            <div class="chart-header">
+                <h3>📊 成绩录入趋势</h3>
+                <div class="chart-controls">
+                    <select id="chart-timerange" onchange="updateTrendChart()">
+                        <option value="1">最近1小时</option>
+                        <option value="3">最近3小时</option>
+                        <option value="6">最近6小时</option>
+                        <option value="12">最近12小时</option>
+                        <option value="24" selected>最近24小时</option>
+                        <option value="48">最近48小时</option>
+                    </select>
+                </div>
+            </div>
+            <div class="chart-container">
+                <canvas id="trendChart"></canvas>
+            </div>
+        </div>
+
+        <div class="history-panel" id="history-panel" style="display: none;">
+            <div class="history-header">
+                <h3>📚 查询历史</h3>
+                <div class="history-controls">
+                    <label for="import-file" class="file-input-label">📤 导入</label>
+                    <input type="file" id="import-file" accept=".csv" onchange="importHistory(event)">
+                    <button onclick="exportHistory()">📥 导出</button>
+                    <button onclick="clearHistory()">🗑️清空</button>
+                </div>
+            </div>
+            <div class="history-list" id="history-list">
+                <div class="history-empty">暂无查询历史</div>
+            </div>
+        </div>
+
+        <div class="filter-panel">
+            <div class="filter-item">
+                <label for="grade">年级</label>
+                <input type="text" id="grade" placeholder="如: 2024">
+            </div>
+            <div class="filter-item">
+                <label for="course_code">课号</label>
+                <input type="text" id="course_code" placeholder="如: AI1401">
+            </div>
+            <div class="filter-item">
+                <label for="teacher">教师</label>
+                <input type="text" id="teacher" placeholder="输入教师姓名">
+            </div>
+            <div class="filter-item">
+                <label for="course_name">课程名称</label>
+                <input type="text" id="course_name" placeholder="输入课程名称">
+            </div>
+            <div class="filter-item">
+                <label for="department">开课学院</label>
+                <input type="text" id="department" placeholder="输入学院名称">
+            </div>
+            <div class="filter-item">
+                <label for="status">录入状态</label>
+                <select id="status">
+                    <option value="">全部</option>
+                    <option value="graded">已录入</option>
+                    <option value="ungraded">未录入</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="button-group">
+            <button class="search-btn" onclick="searchCourses(1)">查询</button>
+            <button class="reset-btn" onclick="resetFilters()">重置</button>
+        </div>
+
+        <div class="result-info">
+            <div class="stats-info">
+                <div id="result-info"></div>
+                <div class="stat-item" id="ungraded-info"></div>
+            </div>
+        </div>
+
+        <div class="table-container">
+            <table id="courses-table">
+                <thead>
+                    <tr>
+                        <th>序号</th>
+                        <th>状态</th>
+                        <th>教学班号</th>
+                        <th>课程代码</th>
+                        <th>课程名称</th>
+                        <th>教师</th>
+                        <th>开课学院</th>
+                        <th>年级</th>
+                        <th>学分</th>
+                        <th>选课人数</th>
+                    </tr>
+                </thead>
+                <tbody id="table-body">
+                    <tr><td colspan="10" class="loading">请输入查询条件后点击查询</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="pagination" id="pagination" style="display: none;">
+            <button id="first-page" onclick="searchCourses(1)">首页</button>
+            <button id="prev-page" onclick="searchCourses(currentPage - 1)">上一页</button>
+            <div class="page-info" id="page-info"></div>
+            <button id="next-page" onclick="searchCourses(currentPage + 1)">下一页</button>
+            <button id="last-page" onclick="searchCourses(totalPages)">末页</button>
+            <div class="page-jump">
+                <span>跳转到</span>
+                <input type="number" id="jump-page" min="1">
+                <button onclick="jumpToPage()">GO</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Timestamp Tooltip -->
+    <div id="timestamp-tooltip" class="timestamp-tooltip"></div>
+
+    <script>
+        let currentPage = 1;
+        let totalPages = 1;
+        let trendChart = null;
+
+        let systemStatusState = {
+            secondsSinceUpdate: 0,
+            secondsUntilNext: 0,
+            lastSyncTimestamp: 0 // 记录最后一次同步时的本地时间戳
+        };
+
+        // ==================== System Status Update ====================
+        /**
+         * 远程同步：仅负责从后端获取最新基准值
+         */
+        function syncSystemStatus() {
+            fetch('/api/system/status')
+                .then(response => response.json())
+                .then(data => {
+                    // 更新本地状态基准
+                    systemStatusState.secondsSinceUpdate = data.seconds_since_update || 0;
+                    systemStatusState.secondsUntilNext = data.seconds_until_next || 0;
+                    systemStatusState.lastSyncTimestamp = Date.now(); // 记录同步时刻
+                })
+                .catch(error => {
+                    console.error('Error fetching system status:', error);
+                });
+        }
+
+        /**
+         * 本地渲染：负责高频更新界面数字
+         */
+        function updateUIDisplay() {
+            const lastUpdateText = document.getElementById('last-update-text');
+            const nextUpdateText = document.getElementById('next-update-text');
+
+            if (systemStatusState.lastSyncTimestamp === 0) return; // 如果还没同步过，跳过
+
+            // 计算自上次同步以来经过的秒数
+            const elapsedMs = Date.now() - systemStatusState.lastSyncTimestamp;
+            const elapsedSec = Math.floor(elapsedMs / 1000);
+
+            // 1. 更新 "多少秒前" (累加)
+            const currentSince = systemStatusState.secondsSinceUpdate + elapsedSec;
+            lastUpdateText.textContent = `${currentSince}秒前`;
+
+            // 2. 更新 "多少秒后" (累减)
+            const currentUntil = Math.max(0, systemStatusState.secondsUntilNext - elapsedSec);
+            nextUpdateText.textContent = `${currentUntil}秒后`;
+        }
+
+        // ==================== 启动计时器 ====================
+
+        // 逻辑 1：每 10 秒与服务器同步一次数据
+        setInterval(syncSystemStatus, 10000);
+        syncSystemStatus();
+
+        // 逻辑 2：每 1 秒更新一次界面（提供丝滑体验）
+        setInterval(updateUIDisplay, 1000);
+
+        // ==================== Trend Chart ====================
+
+        function initTrendChart() {
+            const ctx = document.getElementById('trendChart').getContext('2d');
+            trendChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: '未录入课程数',
+                            data: [],
+                            borderColor: '#f44336',
+                            backgroundColor: 'rgba(244, 67, 54, 0.1)',
+                            tension: 0.4,
+                            fill: true
+                        },
+                        {
+                            label: '已录入课程数',
+                            data: [],
+                            borderColor: '#4CAF50',
+                            backgroundColor: 'rgba(76, 175, 80, 0.1)',
+                            tension: 0.4,
+                            fill: true
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                precision: 0
+                            }
+                        },
+                        x: {
+                            ticks: {
+                                maxRotation: 45,
+                                minRotation: 45
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateTrendChart() {
+            const hours = document.getElementById('chart-timerange').value;
+
+            fetch(`/api/trends?hours=${hours}`)
+                .then(response => response.json())
+                .then(data => {
+                    const trends = data.trends || [];
+
+                    const labels = trends.map(t => {
+                        const date = new Date(t.timestamp);
+                        return date.toLocaleTimeString('zh-CN', {
+                            hour: '2-digit',
+                            minute: '2-digit'
+                        });
+                    });
+
+                    const pendingData = trends.map(t => t.pending_count);
+                    const enteredData = trends.map(t => t.entered_count);
+
+                    trendChart.data.labels = labels;
+                    trendChart.data.datasets[0].data = pendingData;
+                    trendChart.data.datasets[1].data = enteredData;
+                    trendChart.update();
+                })
+                .catch(error => {
+                    console.error('Error fetching trend data:', error);
+                });
+        }
+
+        // Initialize and update chart
+        initTrendChart();
+        updateTrendChart();
+        setInterval(updateTrendChart, 30000); // Update every 30 seconds
+
+        // ==================== Course Search ====================
+
+        function searchCourses(page = 1) {
+            syncSystemStatus();
+            updateUIDisplay();
+            if (page === 1) {
+                addToHistory();
+            }
+
+            const grade = document.getElementById('grade').value;
+            const course_code = document.getElementById('course_code').value;
+            const teacher = document.getElementById('teacher').value;
+            const course_name = document.getElementById('course_name').value;
+            const department = document.getElementById('department').value;
+            const status = document.getElementById('status').value;
+
+            const params = new URLSearchParams({
+                grade: grade,
+                course_code: course_code,
+                teacher: teacher,
+                course_name: course_name,
+                department: department,
+                status: status,
+                page: page,
+                page_size: 25
+            });
+
+            document.getElementById('table-body').innerHTML = '<tr><td colspan="10" class="loading">加载中...</td></tr>';
+
+            fetch(`/api/courses?${params}`)
+                .then(response => response.json())
+                .then(data => {
+                    currentPage = data.page;
+                    totalPages = data.total_pages;
+                    displayResults(data);
+                    updatePagination(data);
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    document.getElementById('table-body').innerHTML = '<tr><td colspan="10" class="no-data">查询失败，请重试</td></tr>';
+                });
+        }
+
+        function displayResults(data) {
+            const tbody = document.getElementById('table-body');
+            const resultInfo = document.getElementById('result-info');
+            const ungradedInfo = document.getElementById('ungraded-info');
+
+            resultInfo.textContent = `共查询到 ${data.total} 条记录`;
+            ungradedInfo.innerHTML = `<span style="color: #c62828;">未录入: ${data.ungraded_count} 门</span>`;
+
+            if (data.items.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="10" class="no-data">未找到符合条件的课程</td></tr>';
+                return;
+            }
+
+            const startIndex = (data.page - 1) * data.page_size;
+            tbody.innerHTML = data.items.map((item, index) => {
+                const statusClass = item.grading_status === 'ungraded' ? 'status-ungraded' : 'status-graded';
+                const statusText = item.grading_status === 'ungraded' ? '未录入' : '已录入';
+                const courseId = item.course_id || '';
+
+                return `
+                    <tr>
+                        <td>${startIndex + index + 1}</td>
+                        <td>
+                            <span class="status-badge ${statusClass}"
+                                  data-course-id="${courseId}"
+                                  data-status="${item.grading_status}"
+                                  onmouseenter="showTimestamp(event, '${courseId}', '${item.grading_status}')"
+                                  onmouseleave="hideTimestamp()">${statusText}</span>
+                        </td>
+                        <td class="course-code">${item.jxbmc || '-'}</td>
+                        <td class="course-code">${item.kcdm || '-'}</td>
+                        <td>${item.kcmc || '-'}</td>
+                        <td>${(item.jsxx || item.rkjs || '-').split('/')[1] || (item.jsxx || item.rkjs || '-')}</td>
+                        <td>${item.kkbm || '-'}</td>
+                        <td>${item.nj || '-'}</td>
+                        <td>${item.xf || '-'}</td>
+                        <td>${item.xkrs || '-'}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // ==================== Timestamp Tooltip ====================
+
+        let timestampCache = {};
+
+        function showTimestamp(event, courseId, status) {
+            if (status !== 'graded' || !courseId) {
+                return;
+            }
+
+            const tooltip = document.getElementById('timestamp-tooltip');
+            const target = event.target;
+
+            // Check cache first
+            if (timestampCache[courseId]) {
+                displayTooltip(tooltip, target, timestampCache[courseId]);
+                return;
+            }
+
+            // Fetch timestamp
+            tooltip.textContent = '加载中...';
+            positionTooltip(tooltip, target);
+            tooltip.classList.add('show');
+
+            fetch(`/api/course/${encodeURIComponent(courseId)}/timestamp`)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('No timestamp found');
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    timestampCache[courseId] = data.timestamp;
+                    displayTooltip(tooltip, target, data.timestamp);
+                })
+                .catch(error => {
+                    tooltip.textContent = '暂无录入时间记录';
+                });
+        }
+
+        function displayTooltip(tooltip, target, timestamp) {
+            const date = new Date(timestamp);
+            const formattedDate = date.toLocaleString('zh-CN', {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+            tooltip.textContent = `录入时间: ${formattedDate}`;
+            positionTooltip(tooltip, target);
+            tooltip.classList.add('show');
+        }
+
+        function positionTooltip(tooltip, target) {
+            const rect = target.getBoundingClientRect();
+            
+            // 核心修改：加上 window.scrollY / window.scrollX 以对齐绝对定位坐标
+            const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+            const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
+
+            tooltip.style.left = `${rect.left + scrollLeft + rect.width / 2}px`;
+            tooltip.style.top = `${rect.top + scrollTop - 10}px`;
+            tooltip.style.transform = 'translate(-50%, -100%)';
+        }
+
+        function hideTimestamp() {
+            const tooltip = document.getElementById('timestamp-tooltip');
+            tooltip.classList.remove('show');
+        }
+
+        // ==================== Pagination ====================
+
+        function updatePagination(data) {
+            const pagination = document.getElementById('pagination');
+            const pageInfo = document.getElementById('page-info');
+            const firstPage = document.getElementById('first-page');
+            const prevPage = document.getElementById('prev-page');
+            const nextPage = document.getElementById('next-page');
+            const lastPage = document.getElementById('last-page');
+            const jumpPageInput = document.getElementById('jump-page');
+
+            if (data.total > 25) {
+                pagination.style.display = 'flex';
+                pageInfo.textContent = `第 ${data.page} / ${data.total_pages} 页`;
+
+                firstPage.disabled = data.page === 1;
+                prevPage.disabled = data.page === 1;
+                nextPage.disabled = data.page === data.total_pages;
+                lastPage.disabled = data.page === data.total_pages;
+
+                jumpPageInput.max = data.total_pages;
+                jumpPageInput.value = '';
+            } else {
+                pagination.style.display = 'none';
+            }
+        }
+
+        function jumpToPage() {
+            const jumpPage = parseInt(document.getElementById('jump-page').value);
+            if (jumpPage >= 1 && jumpPage <= totalPages) {
+                searchCourses(jumpPage);
+            }
+        }
+
+        function resetFilters() {
+            document.getElementById('grade').value = '';
+            document.getElementById('course_code').value = '';
+            document.getElementById('teacher').value = '';
+            document.getElementById('course_name').value = '';
+            document.getElementById('department').value = '';
+            document.getElementById('status').value = '';
+            document.getElementById('result-info').textContent = '';
+            document.getElementById('ungraded-info').textContent = '';
+            document.getElementById('table-body').innerHTML = '<tr><td colspan="10" class="loading">请输入查询条件后点击查询</td></tr>';
+            document.getElementById('pagination').style.display = 'none';
+            currentPage = 1;
+            totalPages = 1;
+            displayHistory();
+        }
+
+        // ==================== Query History ====================
+
+        const MAX_HISTORY = 20;
+
+        function loadHistory() {
+            const cookies = document.cookie.split(';');
+            for (let cookie of cookies) {
+                const [name, value] = cookie.trim().split('=');
+                if (name === 'search_history') {
+                    try {
+                        return JSON.parse(decodeURIComponent(value));
+                    } catch (e) {
+                        console.error('Failed to parse history:', e);
+                        return [];
+                    }
+                }
+            }
+            return [];
+        }
+
+        function saveHistory(history) {
+            const expires = new Date();
+            expires.setDate(expires.getDate() + 30);
+            document.cookie = `search_history=${encodeURIComponent(JSON.stringify(history))}; expires=${expires.toUTCString()}; path=/`;
+        }
+
+        function addToHistory() {
+            const grade = document.getElementById('grade').value.trim();
+            const course_code = document.getElementById('course_code').value.trim();
+            const teacher = document.getElementById('teacher').value.trim();
+            const course_name = document.getElementById('course_name').value.trim();
+            const department = document.getElementById('department').value.trim();
+            const status = document.getElementById('status').value;
+
+            if (!grade && !course_code && !teacher && !course_name && !department && !status) {
+                return;
+            }
+
+            const query = {
+                grade, course_code, teacher, course_name, department, status,
+                timestamp: new Date().getTime()
+            };
+
+            let history = loadHistory();
+
+            history = history.filter(item =>
+                !(item.grade === query.grade &&
+                item.course_code === query.course_code &&
+                item.teacher === query.teacher &&
+                item.course_name === query.course_name &&
+                item.department === query.department &&
+                item.status === query.status)
+            );
+
+            history.unshift(query);
+
+            if (history.length > MAX_HISTORY) {
+                history = history.slice(0, MAX_HISTORY);
+            }
+
+            saveHistory(history);
+            displayHistory();
+        }
+
+        function displayHistory() {
+            const history = loadHistory();
+            const historyPanel = document.getElementById('history-panel');
+            const historyList = document.getElementById('history-list');
+
+            if (history.length === 0) {
+                historyPanel.style.display = 'none';
+                return;
+            }
+
+            historyPanel.style.display = 'block';
+
+            const statusText = {
+                '': '全部',
+                'graded': '已录入',
+                'ungraded': '未录入'
+            };
+
+            historyList.innerHTML = history.map((item, index) => {
+                const fields = [];
+                if (item.grade) fields.push(`<span class="history-item-field">年级:</span><span class="history-item-value">${item.grade}</span>`);
+                if (item.course_code) fields.push(`<span class="history-item-field">课号:</span><span class="history-item-value">${item.course_code}</span>`);
+                if (item.teacher) fields.push(`<span class="history-item-field">教师:</span><span class="history-item-value">${item.teacher}</span>`);
+                if (item.course_name) fields.push(`<span class="history-item-field">课程:</span><span class="history-item-value">${item.course_name}</span>`);
+                if (item.department) fields.push(`<span class="history-item-field">学院:</span><span class="history-item-value">${item.department}</span>`);
+                if (item.status) fields.push(`<span class="history-item-field">状态:</span><span class="history-item-value">${statusText[item.status]}</span>`);
+
+                return `
+                    <div class="history-item" onclick="applyHistory(${index})">
+                        <div class="history-item-content">
+                            ${fields.join('')}
+                        </div>
+                        <span class="history-item-delete" onclick="event.stopPropagation(); deleteHistory(${index})">×</span>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function applyHistory(index) {
+            const history = loadHistory();
+            if (index >= 0 && index < history.length) {
+                const item = history[index];
+                document.getElementById('grade').value = item.grade || '';
+                document.getElementById('course_code').value = item.course_code || '';
+                document.getElementById('teacher').value = item.teacher || '';
+                document.getElementById('course_name').value = item.course_name || '';
+                document.getElementById('department').value = item.department || '';
+                document.getElementById('status').value = item.status || '';
+                searchCourses(1);
+            }
+        }
+
+        function deleteHistory(index) {
+            let history = loadHistory();
+            history.splice(index, 1);
+            saveHistory(history);
+            displayHistory();
+        }
+
+        function clearHistory() {
+            if (confirm('确定要清空所有查询历史吗？')) {
+                saveHistory([]);
+                displayHistory();
+            }
+        }
+
+        function exportHistory() {
+            const history = loadHistory();
+            if (history.length === 0) {
+                alert('没有历史记录可以导出');
+                return;
+            }
+
+            const statusText = {
+                '': '全部',
+                'graded': '已录入',
+                'ungraded': '未录入'
+            };
+
+            let csv = '年级,课号,教师,课程名称,开课学院,录入状态,查询时间\n';
+
+            history.forEach(item => {
+                const date = new Date(item.timestamp).toLocaleString('zh-CN');
+                csv += `"${item.grade || ''}","${item.course_code || ''}","${item.teacher || ''}","${item.course_name || ''}","${item.department || ''}","${statusText[item.status] || ''}","${date}"\n`;
+            });
+
+            const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `查询历史_${new Date().toISOString().slice(0, 10)}.csv`;
+            link.click();
+        }
+
+        function importHistory(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const csv = e.target.result;
+                    const lines = csv.split('\n');
+
+                    const history = [];
+                    for (let i = 1; i < lines.length; i++) {
+                        const line = lines[i].trim();
+                        if (!line) continue;
+
+                        const matches = line.match(/"([^"]*)"/g);
+                        if (!matches || matches.length < 6) continue;
+
+                        const values = matches.map(m => m.slice(1, -1));
+
+                        const statusMap = {
+                            '全部': '',
+                            '已录入': 'graded',
+                            '未录入': 'ungraded'
+                        };
+
+                        history.push({
+                            grade: values[0],
+                            course_code: values[1],
+                            teacher: values[2],
+                            course_name: values[3],
+                            department: values[4],
+                            status: statusMap[values[5]] || '',
+                            timestamp: new Date().getTime()
+                        });
+                    }
+
+                    if (history.length > 0) {
+                        let existingHistory = loadHistory();
+                        const merged = [...history, ...existingHistory];
+
+                        const unique = [];
+                        const seen = new Set();
+                        for (let item of merged) {
+                            const key = `${item.grade}|${item.course_code}|${item.teacher}|${item.course_name}|${item.department}|${item.status}`;
+                            if (!seen.has(key)) {
+                                seen.add(key);
+                                unique.push(item);
+                                if (unique.length >= MAX_HISTORY) break;
+                            }
+                        }
+
+                        saveHistory(unique);
+                        displayHistory();
+                        alert(`成功导入 ${history.length} 条查询记录`);
+                    } else {
+                        alert('未能解析到有效的查询记录');
+                    }
+                } catch (error) {
+                    console.error('Import error:', error);
+                    alert('导入失败，请检查文件格式');
+                }
+
+                event.target.value = '';
+            };
+
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        // Support Enter key for search
+        document.querySelectorAll('input').forEach(input => {
+            input.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    searchCourses(1);
+                }
+            });
+        });
+
+        // Initialize on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            displayHistory();
+        });
+    </script>
+</body>
+</html>
