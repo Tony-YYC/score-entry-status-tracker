@@ -246,6 +246,11 @@
         .status-graded:hover {
             background: #c8e6c9;
         }
+        .status-unknown {
+            background: #eeeeee;
+            color: #616161;
+            cursor: default;
+        }
 
         /* Timestamp Tooltip */
         .timestamp-tooltip {
@@ -777,7 +782,9 @@
             const ungradedInfo = document.getElementById('ungraded-info');
 
             resultInfo.textContent = `共查询到 ${data.total} 条记录`;
-            ungradedInfo.innerHTML = `<span style="color: #c62828;">未录入: ${data.ungraded_count} 门</span>`;
+            ungradedInfo.innerHTML = data.cache_ready
+                ? `<span style="color: #c62828;">未录入: ${data.ungraded_count} 门</span>`
+                : '<span style="color: #666;">未录入: 等待首次同步</span>';
 
             if (data.items.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="10" class="no-data">未找到符合条件的课程</td></tr>';
@@ -786,8 +793,12 @@
 
             const startIndex = (data.page - 1) * data.page_size;
             tbody.innerHTML = data.items.map((item, index) => {
-                const statusClass = item.grading_status === 'ungraded' ? 'status-ungraded' : 'status-graded';
-                const statusText = item.grading_status === 'ungraded' ? '未录入' : '已录入';
+                const statusClass = item.grading_status === 'ungraded'
+                    ? 'status-ungraded'
+                    : (item.grading_status === 'graded' ? 'status-graded' : 'status-unknown');
+                const statusText = item.grading_status === 'ungraded'
+                    ? '未录入'
+                    : (item.grading_status === 'graded' ? '已录入' : '未知');
                 const courseId = item.course_id || '';
 
                 return `
@@ -844,16 +855,23 @@
                     return response.json();
                 })
                 .then(data => {
-                    timestampCache[courseId] = data.timestamp;
-                    displayTooltip(tooltip, target, data.timestamp);
+                    timestampCache[courseId] = data;
+                    displayTooltip(tooltip, target, data);
                 })
                 .catch(error => {
                     tooltip.textContent = '暂无录入时间记录';
                 });
         }
 
-        function displayTooltip(tooltip, target, timestamp) {
-            const date = new Date(timestamp);
+        function displayTooltip(tooltip, target, data) {
+            if (!data.timestamp_known || !data.timestamp) {
+                tooltip.textContent = '已录入，录入时间未知';
+                positionTooltip(tooltip, target);
+                tooltip.classList.add('show');
+                return;
+            }
+
+            const date = new Date(data.timestamp);
             const formattedDate = date.toLocaleString('zh-CN', {
                 year: 'numeric',
                 month: '2-digit',

@@ -14,16 +14,21 @@ import fcntl
 
 app = Flask(__name__)
 
-API_URL = "https://i.sjtu.edu.cn/cjlrjg/cjlrjg_cxCjlrjg.html?doType=query&xnm=2025&xqm=3&queryModel.showCount=5000"
+API_URL = "https://i.sjtu.edu.cn/cjlrjg/cjlrjg_cxCjlrjg.html?doType=query&xnm=2025&xqm=12&queryModel.showCount=5000"
 LOCAL_DATA_FILE = "course_data.json"
 DATABASE_FILE = "tracking.db"
 CACHE_LOCK_FILE = "/tmp/grade_tracker_cache.lock"
 SHARED_MEMORY_NAME = "grade_tracker_cache"
 SHARED_MEMORY_SIZE = 10 * 1024 * 1024  # 10MB
+GRADED_CONFIRMATION_POLLS = 3
+SUSPICIOUS_DROP_RATIO = 0.5
+SUSPICIOUS_DROP_MIN_DELTA = 50
+SUSPICIOUS_DROP_CONFIRM_POLLS = 3
 
 # 系统状态
 system_status = {
     'is_running': False,
+    'suspicious_drop_count': 0,
     'lock': threading.Lock()
 }
 
@@ -155,6 +160,25 @@ def init_database():
             )
         ''')
 
+        # Current observed status for each course. A course is only given a
+        # known entry timestamp after it was previously observed as ungraded.
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS course_status (
+                course_id TEXT PRIMARY KEY,
+                course_name TEXT,
+                teacher TEXT,
+                current_status TEXT NOT NULL,
+                entry_timestamp DATETIME,
+                entry_timestamp_known INTEGER NOT NULL DEFAULT 0,
+                candidate_graded_count INTEGER NOT NULL DEFAULT 0,
+                first_seen_at DATETIME NOT NULL,
+                last_observed_at DATETIME NOT NULL,
+                last_seen_ungraded_at DATETIME,
+                last_seen_graded_at DATETIME,
+                updated_at DATETIME NOT NULL
+            )
+        ''')
+
         # Create indexes for faster queries
         cursor.execute('''
             CREATE INDEX IF NOT EXISTS idx_course_id
@@ -164,6 +188,11 @@ def init_database():
         cursor.execute('''
             CREATE INDEX IF NOT EXISTS idx_timestamp
             ON trend_data(timestamp)
+        ''')
+
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_course_status_current_status
+            ON course_status(current_status)
         ''')
 
         conn.commit()
@@ -189,26 +218,153 @@ def record_trend_data(pending_count, entered_count):
         ''', (datetime.now(), pending_count, entered_count))
         conn.commit()
 
+def get_all_course_statuses():
+    """Get current observed status records keyed by course_id"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM course_status')
+        return {row['course_id']: dict(row) for row in cursor.fetchall()}
+
 def get_course_entry_timestamp(course_id):
     """Get the timestamp when a course was entered"""
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT timestamp, course_name, teacher
-            FROM status_transitions
-            WHERE course_id = ? AND current_status = 'graded'
-            ORDER BY timestamp ASC
-            LIMIT 1
+            SELECT course_id, entry_timestamp, entry_timestamp_known, course_name,
+                   teacher, current_status, last_seen_graded_at
+            FROM course_status
+            WHERE course_id = ?
         ''', (course_id,))
         row = cursor.fetchone()
-        if row:
-            return {
-                'course_id': course_id,
-                'timestamp': row['timestamp'],
-                'course_name': row['course_name'],
-                'teacher': row['teacher']
-            }
-        return None
+        if not row or row['current_status'] != 'graded':
+            return None
+
+        return {
+            'course_id': row['course_id'],
+            'timestamp': row['entry_timestamp'],
+            'timestamp_known': bool(row['entry_timestamp_known']),
+            'course_name': row['course_name'],
+            'teacher': row['teacher'],
+            'status': row['current_status'],
+            'observed_at': row['last_seen_graded_at']
+        }
+
+def update_course_observations(local_items, ungraded_set):
+    """Update durable course status from one trusted poll result."""
+    now = datetime.now()
+    statuses = get_all_course_statuses()
+    entered_count = 0
+    confirmed_new_entries = 0
+    retracted_count = 0
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+
+        for item in local_items:
+            course_id = extract_class_id(item.get('jxbmc', ''))
+            if not course_id:
+                continue
+
+            course_name = item.get('kcmc', '')
+            teacher_info = item.get('jsxx') or item.get('rkjs', '')
+            teacher = (
+                teacher_info.split('/')[1]
+                if teacher_info and '/' in teacher_info
+                else teacher_info
+            )
+            previous = statuses.get(course_id)
+            observed_ungraded = course_id in ungraded_set
+
+            if previous is None:
+                status = 'ungraded' if observed_ungraded else 'graded'
+                candidate_graded_count = 0 if observed_ungraded else GRADED_CONFIRMATION_POLLS
+                last_seen_ungraded_at = now if observed_ungraded else None
+                last_seen_graded_at = None if observed_ungraded else now
+
+                cursor.execute('''
+                    INSERT INTO course_status (
+                        course_id, course_name, teacher, current_status,
+                        entry_timestamp, entry_timestamp_known,
+                        candidate_graded_count, first_seen_at, last_observed_at,
+                        last_seen_ungraded_at, last_seen_graded_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    course_id, course_name, teacher, status, None, 0,
+                    candidate_graded_count, now, now,
+                    last_seen_ungraded_at, last_seen_graded_at, now
+                ))
+
+                if status == 'graded':
+                    entered_count += 1
+                continue
+
+            previous_status = previous['current_status']
+
+            if observed_ungraded:
+                if previous_status == 'graded':
+                    retracted_count += 1
+                    cursor.execute('''
+                        INSERT OR IGNORE INTO status_transitions
+                        (course_id, course_name, teacher, previous_status, current_status, timestamp)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    ''', (course_id, course_name, teacher, 'graded', 'ungraded', now))
+
+                cursor.execute('''
+                    UPDATE course_status
+                    SET course_name = ?, teacher = ?, current_status = 'ungraded',
+                        entry_timestamp = NULL, entry_timestamp_known = 0,
+                        candidate_graded_count = 0,
+                        last_observed_at = ?, last_seen_ungraded_at = ?,
+                        updated_at = ?
+                    WHERE course_id = ?
+                ''', (course_name, teacher, now, now, now, course_id))
+                continue
+
+            candidate_graded_count = int(previous['candidate_graded_count'] or 0) + 1
+            if previous_status == 'ungraded' and candidate_graded_count >= GRADED_CONFIRMATION_POLLS:
+                entered_count += 1
+                confirmed_new_entries += 1
+                cursor.execute('''
+                    INSERT OR IGNORE INTO status_transitions
+                    (course_id, course_name, teacher, previous_status, current_status, timestamp)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ''', (course_id, course_name, teacher, 'ungraded', 'graded', now))
+                cursor.execute('''
+                    UPDATE course_status
+                    SET course_name = ?, teacher = ?, current_status = 'graded',
+                        entry_timestamp = ?, entry_timestamp_known = 1,
+                        candidate_graded_count = ?,
+                        last_observed_at = ?, last_seen_graded_at = ?,
+                        updated_at = ?
+                    WHERE course_id = ?
+                ''', (
+                    course_name, teacher, now, candidate_graded_count,
+                    now, now, now, course_id
+                ))
+            else:
+                if previous_status == 'graded':
+                    entered_count += 1
+
+                cursor.execute('''
+                    UPDATE course_status
+                    SET course_name = ?, teacher = ?,
+                        candidate_graded_count = ?,
+                        last_observed_at = ?, last_seen_graded_at = ?,
+                        updated_at = ?
+                    WHERE course_id = ?
+                ''', (
+                    course_name, teacher, candidate_graded_count,
+                    now, now, now, course_id
+                ))
+
+        conn.commit()
+
+    return {
+        'entered_count': entered_count,
+        'confirmed_new_entries': confirmed_new_entries,
+        'retracted_count': retracted_count
+    }
 
 def get_trend_data(hours=24):
     """Get trend data for the last N hours"""
@@ -270,6 +426,42 @@ def create_ungraded_set(ungraded_items):
             ungraded_set.add(code)
     return ungraded_set
 
+def should_accept_poll_result(new_ungraded_count):
+    """Reject likely partial API responses before they affect status tracking."""
+    cache_data = read_cache()
+    previous_data = cache_data.get('ungraded_data')
+    if previous_data is None:
+        return True
+
+    previous_count = len(create_ungraded_set(previous_data.get('items', [])))
+    drop = previous_count - new_ungraded_count
+    suspicious = (
+        previous_count > 0 and
+        drop >= SUSPICIOUS_DROP_MIN_DELTA and
+        new_ungraded_count < previous_count * SUSPICIOUS_DROP_RATIO
+    )
+
+    if not suspicious:
+        system_status['suspicious_drop_count'] = 0
+        return True
+
+    system_status['suspicious_drop_count'] += 1
+    if system_status['suspicious_drop_count'] >= SUSPICIOUS_DROP_CONFIRM_POLLS:
+        print(
+            f"[{datetime.now()}] Accepting large pending-count drop after "
+            f"{system_status['suspicious_drop_count']} repeated polls: "
+            f"{previous_count} -> {new_ungraded_count}"
+        )
+        system_status['suspicious_drop_count'] = 0
+        return True
+
+    print(
+        f"[{datetime.now()}] Suspicious pending-count drop skipped: "
+        f"{previous_count} -> {new_ungraded_count} "
+        f"({system_status['suspicious_drop_count']}/{SUSPICIOUS_DROP_CONFIRM_POLLS})"
+    )
+    return False
+
 # ==================== Background Polling Task ====================
 
 def background_poll_task():
@@ -290,6 +482,8 @@ def background_poll_task():
             print(f"[{datetime.now()}] Warning: API returned empty list. Skipping this poll to prevent false positives.")
             return
         ungraded_set = create_ungraded_set(ungraded_items)
+        if not should_accept_poll_result(len(ungraded_set)):
+            return
 
         # Update cache in shared memory
         write_cache(ungraded_data, datetime.now())
@@ -297,38 +491,19 @@ def background_poll_task():
         # Load local courses
         local_items = load_local_courses()
 
-        # Track status changes
-        entered_count = 0
-        for item in local_items:
-            item_class_id = extract_class_id(item.get('jxbmc', ''))
-            if not item_class_id:
-                continue
-
-            is_ungraded = item_class_id in ungraded_set
-            current_status = 'ungraded' if is_ungraded else 'graded'
-
-            if current_status == 'graded':
-                entered_count += 1
-                # Check if this is a new transition from ungraded to graded
-                # We only record if we haven't recorded this transition before
-                existing = get_course_entry_timestamp(item_class_id)
-                if existing is None:
-                    # This is the first time we see it as graded, record it
-                    record_status_transition(
-                        course_id=item_class_id,
-                        course_name=item.get('kcmc', ''),
-                        teacher=(item.get('jsxx') or item.get('rkjs', '')).split('/')[1]
-                               if (item.get('jsxx') or item.get('rkjs', '')) and '/' in (item.get('jsxx') or item.get('rkjs', ''))
-                               else (item.get('jsxx') or item.get('rkjs', '')),
-                        previous_status='ungraded',
-                        current_status='graded'
-                    )
+        observation_stats = update_course_observations(local_items, ungraded_set)
+        entered_count = observation_stats['entered_count']
 
         # Record trend data
         pending_count = len(ungraded_set)
         record_trend_data(pending_count, entered_count)
 
-        print(f"[{datetime.now()}] Background poll completed. Pending: {pending_count}, Entered: {entered_count}")
+        print(
+            f"[{datetime.now()}] Background poll completed. "
+            f"Pending: {pending_count}, Entered: {entered_count}, "
+            f"Confirmed new entries: {observation_stats['confirmed_new_entries']}, "
+            f"Retracted: {observation_stats['retracted_count']}"
+        )
 
     except Exception as e:
         print(f"Error in background poll: {e}")
@@ -352,11 +527,10 @@ def get_courses():
     # Get cached ungraded data from shared memory
     cache_data = read_cache()
     ungraded_data = cache_data.get('ungraded_data')
-    if ungraded_data is None:
-        ungraded_data = {"items": []}
-
-    ungraded_items = ungraded_data.get('items', [])
+    cache_ready = ungraded_data is not None
+    ungraded_items = ungraded_data.get('items', []) if cache_ready else []
     ungraded_set = create_ungraded_set(ungraded_items)
+    course_statuses = get_all_course_statuses()
 
     # Get filter parameters
     grade = request.args.get('grade', '').strip()
@@ -399,19 +573,27 @@ def get_courses():
 
         # Check grading status
         item_class_id = extract_class_id(item.get('jxbmc', ''))
-        is_ungraded = item_class_id in ungraded_set
+        known_status = course_statuses.get(item_class_id)
+        if known_status:
+            grading_status = known_status['current_status']
+        elif cache_ready:
+            grading_status = 'ungraded' if item_class_id in ungraded_set else 'unknown'
+        else:
+            grading_status = 'unknown'
 
         # Status filter
         if status:
-            if status == 'ungraded' and not is_ungraded:
+            if status == 'ungraded' and grading_status != 'ungraded':
                 continue
-            if status == 'graded' and is_ungraded:
+            if status == 'graded' and grading_status != 'graded':
                 continue
 
         # Add status marker
         item_copy = item.copy()
-        item_copy['grading_status'] = 'ungraded' if is_ungraded else 'graded'
+        item_copy['grading_status'] = grading_status
         item_copy['course_id'] = item_class_id
+        if known_status:
+            item_copy['entry_timestamp_known'] = bool(known_status['entry_timestamp_known'])
         filtered_items.append(item_copy)
 
     # Calculate pagination
@@ -426,7 +608,8 @@ def get_courses():
         'page_size': page_size,
         'total_pages': total_pages,
         'items': filtered_items[start:end],
-        'ungraded_count': len(ungraded_set)
+        'ungraded_count': len(ungraded_set) if cache_ready else None,
+        'cache_ready': cache_ready
     })
 
 @app.route('/api/course/<path:course_id>/timestamp', methods=['GET'])
