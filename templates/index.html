@@ -512,10 +512,11 @@
             align-items: center;
         }
 
-        .history-controls button,
-        .history-controls .file-input-label {
+        .history-controls button {
             padding: 6px 12px;
             font-size: 12px;
+            font-family: inherit;
+            font-weight: 400;
             background: var(--primary);
             color: white;
             border: none;
@@ -528,11 +529,15 @@
             line-height: 1.5;
             text-align: center;
             height: 30px;
+            min-width: 42px;
+            margin: 0;
+            vertical-align: middle;
+            -webkit-appearance: none;
+            appearance: none;
             box-sizing: border-box;
         }
 
-        .history-controls button:hover,
-        .history-controls .file-input-label:hover {
+        .history-controls button:hover {
             background: var(--primary-strong);
         }
 
@@ -826,7 +831,7 @@
             <div class="history-header">
                 <h3>查询历史</h3>
                 <div class="history-controls">
-                    <label for="import-file" class="file-input-label">导入</label>
+                    <button type="button" onclick="document.getElementById('import-file').click()">导入</button>
                     <input type="file" id="import-file" accept=".csv" onchange="importHistory(event)">
                     <button onclick="exportHistory()">导出</button>
                     <button onclick="clearHistory()">清空</button>
@@ -1224,7 +1229,7 @@
             });
         }
 
-        function renderClassDetails(item, detailId) {
+        function renderClassDetails(item, detailId, isExpanded = false) {
             const rows = (item.classes || []).map((classItem, classIndex) => {
                 const classStatus = getStatusMeta(classItem.grading_status);
                 const classId = escapeHtml(classItem.course_id || '');
@@ -1256,7 +1261,7 @@
             }).join('');
 
             return `
-                <tr class="details-row" id="${detailId}">
+                <tr class="details-row${isExpanded ? ' show' : ''}" id="${detailId}">
                     <td colspan="10" class="details-cell">
                         <table class="class-detail-table">
                             <thead>
@@ -1295,6 +1300,7 @@
             tbody.innerHTML = data.items.map((item, index) => {
                 const statusMeta = getStatusMeta(item.overall_status);
                 const detailId = `course-details-${startIndex + index}`;
+                const isExpanded = index === 0;
                 const progressText = `${item.graded_count}/${item.class_count} 已录入`;
                 const unknownText = item.unknown_count > 0 ? `，${item.unknown_count} 未知` : '';
 
@@ -1303,7 +1309,7 @@
                         onclick="toggleDetails('${detailId}')"
                         onkeydown="handleCourseRowKeydown(event, '${detailId}')"
                         tabindex="0"
-                        aria-expanded="false"
+                        aria-expanded="${isExpanded ? 'true' : 'false'}"
                         aria-controls="${detailId}">
                         <td data-label="序号">${startIndex + index + 1}</td>
                         <td data-label="状态">
@@ -1324,7 +1330,7 @@
                         <td data-label="学分">${displayList(item.credits)}</td>
                         <td data-label="选课人数">${escapeHtml(item.total_students || 0)}</td>
                     </tr>
-                    ${renderClassDetails(item, detailId)}
+                    ${renderClassDetails(item, detailId, isExpanded)}
                 `;
             }).join('');
         }
